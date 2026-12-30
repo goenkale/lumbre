@@ -170,3 +170,139 @@ test('900 travesías con distintos repartos, sin bloqueos ni recursos negativos'
     roundTrip(g);
   }
 });
+
+const aurora=require('./aurora.json');
+const fjord=()=>E.create(1,'AURORA','aurora');
+
+test('un viaje guardado en la primera versión se retoma en el valle',()=>{
+  const g=E.create(1,'LUMBRE');
+  for(const [plan,index,camp] of journey.slice(0,4)){
+    visitCamp(g,plan,index);assert.ok(E.camp(g,camp));
+  }
+  assign(g,[2,1]);
+  const old=JSON.parse(E.snapshot(g));
+  delete old.chapter;
+  assert.deepEqual(E.restore(JSON.stringify(old)),g);
+  for(const chapter of ['aurora','constructor',null,[],{}]){
+    assert.equal(E.restore(JSON.stringify({...old,chapter})),null);
+  }
+});
+test('dos personas en un rastro dan una sola huella y un oficio exige completar el rastro',()=>{
+  const g=fjord();
+  assert.deepEqual(g.marked,[1,3]);
+  assert.equal(E.daysNeeded(g),5);
+  assign(g,[0,1,1,2]);
+  assert.equal(E.expedition(g).tracks,1);
+  assert.equal(g.clues,0);
+  E.explore(g); E.choose(g,1);
+  assert.equal(g.clues,1);
+  assert.ok(E.canPay(g.bag,E.goal(g).cost));
+  for(const id of ['nets','sled','knap','salve','rescue','fire'])assert.equal(E.camp(g,id),false);
+  assert.ok(E.camp(g,'rest'));
+  assert.equal(g.clues,1);
+  assert.equal(g.marked.length,1);
+  roundTrip(g);
+});
+test('los rescates cobran el coste una vez y aumentan el consumo desde la siguiente noche',()=>{
+  for(const craft of ['nets','sled']){
+    const g=fjord();
+    visitCamp(g,aurora[0][0]);
+    const oldCost=E.nightCost(g),{f,w,s,h}=g.bag;
+    for(const id of ['fire','salve','knap','rescue'])assert.equal(E.canCamp(g,id),false);
+    assert.ok(E.camp(g,craft));
+    assert.deepEqual(g.bag,{f,w:w-4,s:s-3,h});
+    assert.equal(g.lit,1);
+    assert.deepEqual(g.allies,[craft]);
+    assert.equal(g.clues,0);
+    assert.equal(E.nightCost(g,0).f,oldCost.f+1);
+    assert.equal(E.camp(g,craft),false);
+    roundTrip(g);
+  }
+  const valley=E.create();
+  visitCamp(valley);
+  assert.equal(E.canCamp(valley,'nets'),false);
+});
+test('nasas, trineos, talla y bálsamo se combinan con equipo y cuervo',()=>{
+  const g=fjord();
+  assign(g,[0,1,2,3]);
+  const solo=E.expedition(g);
+  assert.equal(solo.harm,2);
+  g.allies=['nets','salve'];
+  const aided=E.expedition(g);
+  assert.equal(aided.delta.f,solo.delta.f+2);
+  assert.equal(aided.harm,0);
+  g.allies=['sled','knap'];
+  g.flags.raven=true;
+  const trade=E.expedition(g);
+  assert.equal(trade.harm,1);
+  assert.equal(trade.delta.s,solo.delta.s+2);
+  assert.equal(trade.delta.w,solo.delta.w);
+  E.assign(g,1,0);E.assign(g,3,2);
+  assert.equal(E.expedition(g).delta.w,2);
+  g.gear=['axe'];
+  assert.equal(E.expedition(g).delta.w,3);
+  E.assign(g,0,1);E.assign(g,1,1);
+  g.allies=['nets','salve'];
+  assert.equal(E.expedition(g).delta.f,0);
+});
+test('la última ventana de rescate incluye los días necesarios para hallar las huellas',()=>{
+  for(const id of ['rest','nets']){
+    const g=fjord();
+    visitCamp(g,aurora[0][0]);
+    g.day=4;
+    assert.ok(E.urgent(g));
+    assert.ok(E.camp(g,id));
+    assert.equal(g.phase,id==='rest'?'lost':'plan');
+    if(id==='rest')assert.equal(g.reason,'time');
+    else assert.equal(E.daysNeeded(g),4);
+  }
+});
+test('tres rescates en seis jornadas, con regresos del cuervo y del zorro y guardado entre decisiones',()=>{
+  const g=fjord();
+  for(const [plan,index,camp] of aurora){
+    roundTrip(g);assign(g,plan);roundTrip(g);
+    assert.ok(E.explore(g));roundTrip(g);
+    assert.ok(E.choose(g,index));roundTrip(g);
+    assert.ok(E.camp(g,camp));roundTrip(g);
+  }
+  assert.equal(g.phase,'won');
+  assert.equal(g.day,6);assert.equal(g.lit,3);assert.equal(g.bag.h,5);
+  assert.equal(g.gear.length,2);
+  assert.deepEqual(g.allies,['nets','salve']);
+  assert.ok(g.seen.includes('return')&&g.seen.includes('burrow'));
+  assert.equal(E.daysNeeded(g),0);
+  assert.equal(E.camp(g,'rescue'),false);
+  const tampered=JSON.parse(E.snapshot(g));
+  tampered.turns[0].camp='rescue';
+  assert.equal(E.restore(JSON.stringify(tampered)),null);
+});
+test('900 viajes al fiordo con rastros, encuentros y guardados reproducibles',()=>{
+  for(let i=0;i<900;i++){
+    const g=E.create(i%3,'N'+i,'aurora');
+    while(g.phase==='plan'){
+      assert.ok(g.day<=E.lastDay(g));
+      assert.equal(new Set(g.marked).size,g.marked.length);
+      assert.equal(g.marked.length,Math.min(2,E.goal(g).tracks-g.clues));
+      const routes=[[0,1,2,3],[2,1,2,3],[0,1,2,0],[0,1,2,2],[0,1,2,1]];
+      assign(g,routes[(i+g.day)%routes.length]);
+      const prev=g.clues;
+      assert.ok(E.explore(g));
+      assert.equal(g.clues,prev+g.report.tracks);
+      assert.ok(g.clues<=E.goal(g).tracks);
+      if(g.phase==='event'){
+        const options=E.events[g.report.event].options;
+        const ix=options.findIndex(o=>E.canChoose(g,o));
+        assert.ok(ix>=0&&E.choose(g,ix));
+      }
+      if(g.phase==='camp'){
+        const ids=E.goal(g).gifts;
+        const id=ids[i%ids.length];
+        assert.ok(E.camp(g,E.canCamp(g,id)?id:'rest'));
+      }
+      assert.equal(new Set(g.seen).size,g.seen.length);
+      assert.ok(Object.values(g.bag).every(n=>Number.isInteger(n)&&n>=0));
+    }
+    assert.ok(['won','lost'].includes(g.phase));
+    roundTrip(g);
+  }
+});

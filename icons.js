@@ -10,6 +10,8 @@ const pictogram = (() => {
     shield:'<path d="M20 3 35 9q1 19-15 28Q4 28 5 9Z" fill="#72939a" stroke="#193939" stroke-width="1.5"/><path d="M20 6 32 11q0 15-12 23Q8 26 8 11Z" fill="#b9d8d1"/><path d="m20 9 9 4q-1 11-9 17Z" fill="#436271"/>'
   };
   const lines = {
+    tracks:'<g fill="currentColor" stroke="none"><path d="M5 2c-2 .2-3 3-2 6l1 3 5-1C10 6 9 2 5 2Zm-.5 11c0 5 5.5 4 5-.9Z"/><path d="M18 7c2 0 3.8 3 3 6l-1 3-5-.8C13.5 11 14.5 7 18 7Zm1.5 11c0 5-5.8 5-5.2-.8Z"/></g>',
+    clear:'<path d="M6 5h14M4 10h10M2 15h8m5-2 6 6m-6 0 6-6"/>',
     menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
     book:'<path d="M12 6Q8 3 2 4v15q5-1 10 2 5-3 10-2V4q-6-1-10 2v15"/>',
     close:'<path d="m5 5 14 14M19 5 5 19"/>',

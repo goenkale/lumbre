@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const {resolve}=require('node:path');
 const {pathToFileURL}=require('node:url');
 const journey=require('./journey.json');
+const aurora=require('./aurora.json');
 
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
@@ -73,6 +74,67 @@ const journey=require('./journey.json');
       assert.equal(await page.locator('.token').count(),0);
       assert.equal(JSON.parse(await save()).phase,'plan');
       console.log(target+' · victoria en siete días, recarga y diario correctos');
+      // Restore the in-progress valley at precisely the same point after visiting the fjord.
+      await press('place',0);
+      const valley=await save();
+      const switchTo=async key=>{
+        await press('journeys');
+        const btn=page.locator('[data-act="travel"][data-key="'+key+'"]');
+        if(portable)await btn.tap();else await btn.click();
+      };
+      await press('sound');
+      await switchTo('aurora');
+      assert.equal(await page.locator('#title').innerText(),'Bajo la aurora');
+      assert.equal(await page.locator('.print').count(),2);
+      await press('goal');await press('close');
+      await press('menu');await press('new');
+      await page.locator('#seed').fill('AURORA');await press('start');
+      const polarSave=()=>page.evaluate(()=>localStorage.getItem('lumbre.aurora.v1'));
+      await press('place',1);await press('place',3);await press('undo');
+      assert.equal(await page.locator('.token').count(),1);
+      await press('stock');assert.ok(await page.locator('.forecast').isVisible());await press('close');
+      await press('reset');
+      if(portable)await press('undo');else await page.keyboard.press('Control+z');
+      assert.equal(await page.locator('.token').count(),1);
+      await press('reset');
+      for(const [idx,[plan,option,camp]] of aurora.entries()){
+        for(const loc of plan)await press('place',loc);
+        await press('embark');
+        assert.equal(await phase(),'event');
+        if(idx===0){
+          await press('close');
+          const pending=await polarSave();
+          await switchTo('valle');
+          assert.equal(await save(),valley);
+          assert.equal(await page.locator('.token').count(),1);
+          await switchTo('aurora');
+          await press('close');await press('sound');await press('embark');
+          await page.reload();
+          assert.equal(await phase(),'event');
+          assert.equal(await polarSave(),pending);
+        }
+        await press('choose',option);
+        assert.equal(await phase(),'camp');
+        if(['nets','salve','rescue'].includes(camp)){
+          await press('rescue');
+          assert.equal(await phase(),'rescue');
+          if(idx===0){
+            await press('embark');
+            assert.equal(await phase(),'camp');
+            await press('rescue');
+          }
+        } else if(camp!=='rest')await press('crafts');
+        const btn=page.locator('[data-key="'+camp+'"]');
+        if(portable)await btn.tap();else await btn.click();
+      }
+      assert.equal(await phase(),'end');
+      assert.equal(JSON.parse(await polarSave()).phase,'won');
+      assert.equal(await page.locator('.won-marks>span').count(),3);
+      await press('journeys');
+      assert.equal(await page.locator('.trophy.earned').count(),3);
+      assert.match(await page.locator('dialog').textContent(),/Travesía en 6 días/);
+      assert.equal(await save(),valley);
+      console.log(target+' · tres familias rescatadas en seis días, cambio de aventura y deshacer correctos');
       await page.close();
     }
     assert.deepEqual(errors,[]);

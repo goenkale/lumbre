@@ -1,6 +1,12 @@
 /* Lumbre · Reglas sin DOM. El navegador y las pruebas usan el mismo motor. */
 'use strict';
 const Lumbre = (() => {
+  const north=typeof module!=='undefined'&&module.exports?require('./north.js'):North;
+  const chapters={
+    valle:{title:'El paso de los mamuts',goal:'Enciende las tres hogueras antes de la gran nevada.'},
+    aurora:{title:'Bajo la aurora',goal:'Sigue las huellas y rescata a tres familias antes de que se hiele el fiordo.'}
+  };
+  const winter=g=>g.chapter==='aurora';
   const members = [
     {name:'Aira', job:'Cazadora', talent:'f', tip:'Consigue 1 de comida extra en los lugares que dan comida.'},
     {name:'Boro', job:'Leñador', talent:'w', tip:'Recoge 1 de leña extra en los lugares que dan leña.'},
@@ -9,7 +15,7 @@ const Lumbre = (() => {
   ];
   const levels = [
     {name:'Sendero', days:9, start:{f:6,w:3,s:2,h:5}, desc:'Un día más y reservas abundantes.'},
-    {name:'Travesía', days:8, start:{f:4,w:2,s:1,h:5}, desc:'El viaje clásico por el valle.'},
+    {name:'Travesía', days:8, start:{f:4,w:2,s:1,h:5}, desc:'El viaje clásico, con reservas ajustadas.'},
     {name:'Ventisca', days:7, start:{f:3,w:1,s:1,h:5}, desc:'Más peligros y noches más frías.'}
   ];
   const fires = [
@@ -111,6 +117,10 @@ const Lumbre = (() => {
       options:[choice('Soltar una de las bolsas',{f:-2}),choice('Anclar la carga',{s:-1}),choice('Aguantar el peso',{h:-1})]}
   };
   const deck=Object.keys(events).filter(id=>!['cub','ally','kinship'].includes(id));
+  // Keep the original order of the valley deck for v1 saved journeys.
+  Object.assign(events,north.events);
+  const goals=g=>winter(g)?north.families:fires;
+  const goal=g=>goals(g)[g.lit];
 
   function seedNumber(word) {
     let n=7;
@@ -139,7 +149,7 @@ const Lumbre = (() => {
     const kept=old.map((card,i)=>people(g,i).length===0);
     const used=new Set(old.filter((card,i)=>kept[i]).map(c=>c.art));
     const cards=[];
-    pools.forEach((pool,i)=>{
+    (winter(g)?north.pools:pools).forEach((pool,i)=>{
       if(kept[i]){
         const prev=old[i], bonus=Math.min(2,prev.bonus+1);
         const gain=add({...prev.gain},{[prev.primary]:bonus-prev.bonus});
@@ -154,6 +164,7 @@ const Lumbre = (() => {
       used.add(art);
     });
     g.cards=cards;
+    if(winter(g))north.mark(g,pick);
     g.sky=g.forecast;
     g.forecast=pick(g,g.mode===2?[1,2,3,3,4]:[0,0,1,1,2,3,4]);
     g.phase='plan';
@@ -161,8 +172,9 @@ const Lumbre = (() => {
     g.current=0;
     g.report=null;
   }
-  function create(mode=1,seed='LUMBRE') {
-    const g={v:1,mode,seed,day:1,lit:0,bag:{...levels[mode].start},rng:seedNumber(seed),
+  function create(mode=1,seed='LUMBRE',chapter='valle') {
+    const g={v:1,mode,seed,chapter,day:1,lit:0,bag:{...levels[mode].start},rng:seedNumber(seed),
+      clues:0,marked:[],allies:[],
       cards:[],forecast:0,gear:[],history:[],seen:[],flags:{},reason:''};
     drawDay(g);
     return g;
@@ -196,14 +208,16 @@ const Lumbre = (() => {
       harm+=hit;
       visits.push({name:c.name,ids,gain,hit});
     });
+    const shield=winter(g)?north.extras(g,delta,visits):Number(!!g.flags.wolf);
     if(delta.w>0 && g.gear.includes('axe')) delta.w++;
     if(delta.s>0 && g.gear.includes('pick')) delta.s++;
-    if(g.flags.wolf && harm>0) harm--;
+    harm=Math.max(0,harm-shield);
     delta.h=Math.min(5-g.bag.h,delta.h-harm);
-    return {delta,harm,visits};
+    const tracks=g.marked.filter(i=>g.plan.includes(i)).length;
+    return {delta,harm,visits,tracks};
   }
   function nightCost(g,sky=g.sky) {
-    return {f:weather[sky].f-Number(g.gear.includes('dryer')),
+    return {f:weather[sky].f-Number(g.gear.includes('dryer'))+(winter(g)?g.lit:0),
       w:weather[sky].w-Number(g.gear.includes('shelter'))};
   }
   function afterNight(g,delta={}) {
@@ -219,7 +233,8 @@ const Lumbre = (() => {
     return {cost,loss,bag};
   }
   const lastDay=g=>levels[g.mode].days;
-  const urgent=g=>lastDay(g)-g.day+1<=fires.length-g.lit;
+  const daysNeeded=g=>winter(g)?north.daysNeeded(g):fires.length-g.lit;
+  const urgent=g=>lastDay(g)-g.day+1<=daysNeeded(g);
   function end(g,reason){
     g.reason=reason;
     g.phase=reason==='light'?'won':'lost';
@@ -229,10 +244,12 @@ const Lumbre = (() => {
     if(g.phase!=='plan'||g.plan.includes(-1)) return false;
     g.current=-1;
     g.report={day:g.day,sky:g.sky,plan:[...g.plan],...expedition(g)};
+    g.clues+=g.report.tracks;
     change(g,g.report.delta);
     if(!g.bag.h) { end(g,'wild'); return true; }
     let id;
-    if(g.day===1) id='cub';
+    if(winter(g)) id=north.encounter(g,pick);
+    else if(g.day===1) id='cub';
     else if(g.flags.friend && g.day>=3 && !g.seen.includes('ally')) id='ally';
     else if(g.flags.kin && !g.seen.includes('kinship')) id='kinship';
     else id=pick(g,deck.filter(key=>!g.seen.includes(key)));
@@ -258,8 +275,11 @@ const Lumbre = (() => {
     return true;
   }
   function canCamp(g,id) {
-    if(g.phase!=='camp') return false;
-    if(id==='fire') return canPay(g.bag,fires[g.lit].cost);
+    if(g.phase!=='camp'||typeof id!=='string') return false;
+    const objective=goal(g);
+    if(id==='fire') return !winter(g)&&canPay(g.bag,objective.cost);
+    if(winter(g)&&objective.gifts.includes(id))
+      return g.clues>=objective.tracks&&canPay(g.bag,objective.cost);
     if(id==='rest') return true;
     return Object.hasOwn(crafts,id) && !g.gear.includes(id) && canPay(g.bag,crafts[id].cost);
   }
@@ -270,6 +290,13 @@ const Lumbre = (() => {
       change(g,fires[g.lit].cost,-1);
       g.report.action='Hoguera · '+fires[g.lit].name;
       g.lit++;
+    } else if(winter(g)&&goal(g).gifts.includes(id)){
+      const family=goal(g);
+      change(g,family.cost,-1);
+      g.report.action='Rescate · '+family.name;
+      if(id!=='rescue')g.allies.push(id);
+      g.clues=0;
+      g.lit++;
     } else if(id==='rest'){
       change(g,{h:1});
       g.report.action='Descanso';
@@ -278,9 +305,9 @@ const Lumbre = (() => {
       change(g,crafts[id].cost,-1);
       g.report.action=crafts[id].name;
     }
-    if(g.lit===fires.length) end(g,'light');
+    if(g.lit===goals(g).length) end(g,'light');
     else if(g.day>=lastDay(g)) end(g,'snow');
-    else if(lastDay(g)-g.day<fires.length-g.lit) end(g,'time');
+    else if(lastDay(g)-g.day<daysNeeded(g)) end(g,'time');
     else {
       g.history.push({...g.report,bag:{...g.bag}});
       g.day++;
@@ -292,7 +319,7 @@ const Lumbre = (() => {
   function snapshot(g) {
     const turns=g.history.map(({plan,option,camp})=>({plan,option,camp}));
     if(g.phase!=='lost'&&g.phase!=='won') turns.push({plan:g.plan,option:g.report?.option});
-    return JSON.stringify({v:g.v,seed:g.seed,mode:g.mode,phase:g.phase,current:g.current,turns});
+    return JSON.stringify({v:g.v,seed:g.seed,mode:g.mode,chapter:g.chapter,phase:g.phase,current:g.current,turns});
   }
   function restore(text) {
     try {
@@ -300,7 +327,8 @@ const Lumbre = (() => {
       if(!data||data.v!==1||typeof data.seed!=='string'||!/^[A-Z0-9-]{1,14}$/.test(data.seed)||
          !Number.isInteger(data.mode)||!levels[data.mode]||!Array.isArray(data.turns)||
          data.turns.length<1||data.turns.length>levels[data.mode].days) return null;
-      const g=create(data.mode,data.seed);
+      if(data.chapter!==undefined&&(typeof data.chapter!=='string'||!Object.hasOwn(chapters,data.chapter)))return null;
+      const g=create(data.mode,data.seed,data.chapter);
       for(const [index,turn] of data.turns.entries()){
         const last=index===data.turns.length-1;
         if(!Array.isArray(turn.plan)||turn.plan.length!==4||
@@ -318,7 +346,8 @@ const Lumbre = (() => {
       return g.phase===data.phase?g:null;
     } catch {return null}
   }
-  return {snapshot,restore,members,levels,fires,crafts,weather,events,create,people,assign,yieldAt,expedition,nightCost,
+  return {snapshot,restore,members,levels,fires,chapters,winter,goals,goal,gifts:north.gifts,daysNeeded,
+    crafts,weather,events,create,people,assign,yieldAt,expedition,nightCost,
     afterNight,lastDay,urgent,explore,canChoose,choose,canCamp,camp,canPay};
 })();
 if (typeof module!=='undefined' && module.exports) module.exports=Lumbre;
